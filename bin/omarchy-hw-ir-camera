@@ -35,16 +35,34 @@ stable_path_for() {
   echo "$1"
 }
 
+fallback_ir=""
+
 for dev in /dev/video*; do
   [[ -c $dev ]] || continue
 
-  formats=$(v4l2-ctl -d "$dev" --list-formats 2>/dev/null | grep -oE "'[A-Za-z0-9]{4}'" | tr -d "'")
+  raw=$(v4l2-ctl -d "$dev" --list-formats 2>/dev/null) || continue
+  grep -qx '[[:space:]]*Type: Video Capture' <<<"$raw" || continue
+
+  formats=$(grep -oE "'[A-Za-z0-9]{4}'" <<<"$raw" | tr -d "'")
   [[ -z $formats ]] && continue
 
   if [[ $(wc -l <<<"$formats") -eq 1 && $formats == "GREY" ]]; then
     stable_path_for "$dev"
     exit 0
   fi
+
+  if [[ -z $fallback_ir ]]; then
+    node_name=$(basename "$dev")
+    card_name=$(cat "/sys/class/video4linux/$node_name/name" 2>/dev/null || true)
+    if grep -qiE '(^|[^[:alpha:]])(ir camera|infrared)([^[:alpha:]]|$)' <<<"$card_name"; then
+      fallback_ir="$dev"
+    fi
+  fi
 done
+
+if [[ -n $fallback_ir ]]; then
+  stable_path_for "$fallback_ir"
+  exit 0
+fi
 
 exit 1

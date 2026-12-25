@@ -19,10 +19,30 @@ while (( $# )); do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
-# The pinned Howdy AUR packages currently support x86_64 only. Reject other
-# architectures before the wizard or CLI installs any packages.
-if [[ $(uname -m) != x86_64 ]]; then
-  echo "Howdy Face Unlock setup currently supports x86_64 only (the required Howdy AUR packages do not support $(uname -m))." >&2
+has_howdy() {
+  command -v howdy >/dev/null 2>&1 && [[ -f /usr/lib/security/pam_howdy.so || -f /lib/security/pam_howdy.so ]]
+}
+
+has_python_dlib() {
+  ! omarchy-pkg-missing python-dlib || python3 -c 'import dlib' >/dev/null 2>&1
+}
+
+ensure_wizard_backend() {
+  if ! "$root/ui/backend" status >/dev/null; then
+    local build_pkgs=(clang)
+    if ! command -v cargo >/dev/null 2>&1 && [[ ! -x $HOME/.cargo/bin/cargo ]]; then
+      build_pkgs+=(rust)
+    fi
+    omarchy-pkg-add "${build_pkgs[@]}"
+    "$root/ui/backend" status >/dev/null
+  fi
+}
+
+# The pinned Howdy AUR packages currently support x86_64 only. On other
+# architectures, proceed if Howdy and python-dlib are already installed
+# locally; otherwise reject early before installing any packages.
+if [[ $(uname -m) != x86_64 ]] && ! (has_howdy && has_python_dlib); then
+  echo "Howdy Face Unlock setup requires pre-installed howdy and python-dlib on $(uname -m) (the required Howdy AUR packages support x86_64 only)." >&2
   exit 1
 fi
 # Setup menu and the documented first-run command open the wizard on a live
@@ -32,10 +52,7 @@ if [[ $cli_mode == false && $no_enroll == false && -z $selected_camera && -n ${W
   # Prepare the prebuilt backend before opening the wizard. If the release
   # cannot run here, build outside the plugin tree so Quickshell stays open.
   omarchy-pkg-add dlib v4l-utils zenity
-  if ! "$root/ui/backend" status >/dev/null; then
-    omarchy-pkg-add rust clang
-    "$root/ui/backend" status >/dev/null
-  fi
+  ensure_wizard_backend
   if timeout 5 omarchy-shell howdy open >/dev/null 2>&1; then exit 0; fi
   timeout 5 omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
   if timeout 5 omarchy-shell howdy open >/dev/null 2>&1; then exit 0; fi
@@ -56,7 +73,7 @@ LOCK_QML_ORIG="$LOCK_QML.orig"
 # Expected sha256 of patch-lock-howdy.py at this commit. Root verifies the
 # staged copy against this fixed value before executing it (see the patch
 # step below) -- bump this alongside any change to that file.
-PATCHER_SHA256="bff504407a9cc6527861a081d4bbc8f44549b1aa67547a1c2cfddaf0e8bcd136"
+PATCHER_SHA256="8187098df57c7643518a76ebf10f45e10f3a6f7d2f933a7ce054dbf728b7395b"
 
 # Sets/inserts key = value inside [section] of an ini file without disturbing
 # anything else in it -- howdy's config.ini is heavily commented, and a
@@ -110,15 +127,12 @@ fi
 
 echo -e "\nInstalling required packages...\n"
 omarchy-pkg-add v4l-utils dlib
-if ! "$root/ui/backend" status >/dev/null; then
-  omarchy-pkg-add rust clang
-  "$root/ui/backend" status >/dev/null
-fi
+ensure_wizard_backend
 
 # python-dlib's AUR PKGBUILD defaults to building its CUDA subpackage, which
 # fails to build without an actual Nvidia GPU/toolkit present. Only attempt
 # it when there's real Nvidia hardware to justify it.
-if omarchy-pkg-missing python-dlib; then
+if ! has_python_dlib; then
   if lspci -nn 2>/dev/null | grep -qi nvidia; then
     echo "Nvidia GPU detected -- building python-dlib with CUDA support..."
     yay -S --noconfirm --needed python-dlib
@@ -142,7 +156,9 @@ if omarchy-pkg-missing python-dlib; then
   fi
 fi
 
-omarchy-pkg-aur-add howdy-git
+if ! has_howdy; then
+  omarchy-pkg-aur-add howdy-git
+fi
 
 echo -e "\nConfiguring Howdy...\n"
 sudo mkdir -p "$MODELS_DIR"

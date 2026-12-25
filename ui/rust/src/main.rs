@@ -52,6 +52,7 @@ fn cameras() -> Result<Vec<Value>> {
         let result = Command::new("v4l2-ctl").args(["-d", &node.to_string_lossy(), "--list-formats"]).output();
         let Ok(result) = result else { continue };
         let raw = String::from_utf8_lossy(&result.stdout);
+        if !raw.lines().any(|line| line.trim() == "Type: Video Capture") { continue; }
         let formats: Vec<String> = raw.lines().filter_map(|line| {
             let (_, suffix) = line.split_once('\'')?;
             let (name, _) = suffix.split_once('\'')?;
@@ -66,8 +67,12 @@ fn cameras() -> Result<Vec<Value>> {
         let node_name = node.file_name().unwrap().to_string_lossy();
         let name = fs::read_to_string(format!("/sys/class/video4linux/{node_name}/name"))
             .unwrap_or_else(|_| node_name.into_owned()).trim().to_owned();
+        let name_lower = name.to_ascii_lowercase();
+        let recommended = (formats.len() == 1 && formats[0] == "GREY")
+            || name_lower.contains("ir camera")
+            || name_lower.contains("infrared");
         found.push(json!({"path":path,"node":node,"name":name,
-                          "recommended":formats.len()==1 && formats[0]=="GREY","formats":formats}));
+                          "recommended":recommended,"formats":formats}));
     }
     Ok(found)
 }
@@ -176,7 +181,7 @@ fn decode(buf: &[u8], format: &v4l::format::Format) -> Result<(RgbImage, f64)> {
         let row = buf.get(y*stride..(y+1)*stride).ok_or_else(|| anyhow!("Short camera frame"))?;
         for x in 0..width {
             let luma = match tag.as_str() {
-                "GREY" => *row.get(x).ok_or_else(|| anyhow!("Short camera row"))?,
+                "GREY" | "NV12" => *row.get(x).ok_or_else(|| anyhow!("Short camera row"))?,
                 "YUYV" => *row.get(x*2).ok_or_else(|| anyhow!("Short camera row"))?,
                 _ => bail!("Unsupported camera pixel format {tag}"),
             };

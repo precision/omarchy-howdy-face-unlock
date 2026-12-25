@@ -11,6 +11,7 @@ release_source_tree=d26d7fc46bdcba9d100d14080c1fad37277a1134
 needs_build() {
   [[ ! -x $binary || $root/rust/src/main.rs -nt $binary ||
      $root/rust/Cargo.toml -nt $binary || $root/rust/Cargo.lock -nt $binary ||
+     $root/rust/vendor/dlib-face-recognition/build.rs -nt $binary ||
      $root/rust/vendor/dlib-face-recognition/src/landmark_prediction/landmarks.rs -nt $binary ]]
 }
 
@@ -45,6 +46,9 @@ if needs_build; then
     if needs_build; then
       mkdir -p "$target_dir/release"
       if ! install_release; then
+        if ! command -v cargo >/dev/null 2>&1 && [[ -x $HOME/.cargo/bin/cargo ]]; then
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
         if ! command -v cargo >/dev/null 2>&1; then
           echo '{"error":"Wizard release unavailable; run plugin setup to install Rust for a local build."}'
           exit 1
